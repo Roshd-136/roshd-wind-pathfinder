@@ -46,6 +46,7 @@ from pathfinding.effort import (
 )
 from pathfinding.geometry import (
     RELAX_MAX_DEVIATION_KM,
+    RELAX_SPREAD_SAMPLES,
     relax_path_curvature,
     round_path_corners,
 )
@@ -881,6 +882,49 @@ class WindRouter:
             )
         )
 
+        # **مقیاس نرم‌کردن از گام شبکهٔ مسیریابی.** نرم‌کردن مجاز نیست از
+        # ابهام خودِ شبکه بزرگ‌تر شود، وگرنه خط رسم‌شده «مسیر دیگری» است.
+        # گراف ملی روی شبکهٔ ۰.۵° یال‌های ۴۷ تا ۷۳ کیلومتری دارد؛ گراف
+        # کریدور قدیمی ۵.۶×۹ کیلومتری بود. مقیاس قبلی (۲.۵ کیلومتر) برای
+        # گراف ریز مناسب بود، ولی روی گراف ملی عملاً هیچ است: گوشهٔ ۴۰درجه
+        # طی ۲.۵ کیلومتر گرد می‌شد و در نمای ۵۰۰ کیلومتری هنوز «خط شکسته»
+        # دیده می‌شد. اکنون بودجه = ۳۰٪ یال معمول مسیر، با سقف ۱۸ کیلومتر،
+        # سقف ۱۲٪ طول خود مسیر و کف ۲.۵ کیلومتر (رفتار قبلی برای مسیرهای
+        # کوتاه). قید زمین و پروازپذیری در ادامه دوباره اعمال می‌شود.
+        lattice_edges_km: list[float] = []
+        for start_id, end_id in zip(path_ids, path_ids[1:], strict=False):
+            start_node = graph.get_node(start_id)
+            end_node = graph.get_node(end_id)
+            if start_node is None or end_node is None:
+                continue
+            # یال‌های اتصال سر/تهٔ مسیر گام شبکه نیستند و نباید میانه را
+            # پایین بکشند؛ فقط یال بین دو گرهٔ پروازی معیار است.
+            if start_node.is_ground or end_node.is_ground:
+                continue
+            edge_km = haversine_km(
+                start_node.lat,
+                start_node.lon,
+                end_node.lat,
+                end_node.lon,
+            )
+            # یال عمودی (تغییر لایه) فاصلهٔ افقی ندارد و نباید گام شبکه را
+            # به سمت صفر بکشد.
+            if edge_km > 1e-9:
+                lattice_edges_km.append(edge_km)
+        lattice_km = (
+            sorted(lattice_edges_km)[len(lattice_edges_km) // 2]
+            if lattice_edges_km
+            else 0.0
+        )
+        relax_budget_km = max(
+            RELAX_MAX_DEVIATION_KM,
+            min(0.30 * lattice_km, 0.12 * total_distance, 18.0),
+        )
+        # sigma = ۰.۸ × بودجه (هر نمونه ۰.۲۵ کیلومتر): با بودجهٔ ۱۸ کیلومتری
+        # کرنل ۱۴.۴ کیلومتری می‌شود — همان مقیاسی که گوشهٔ ۴۰درجه را در نمای
+        # ملی به کمانی پیوسته تبدیل می‌کند، نه یک شکستگی گردشده.
+        relax_spread = max(RELAX_SPREAD_SAMPLES, 3.2 * relax_budget_km)
+
         # **پروفیل عمودی.** یال‌های عمودی گراف یک پله‌اند: گرهٔ بعدی همان‌جاست
         # ولی ارتفاع دیگری دارد. هواپیما این‌طور پرواز نمی‌کند — با نرخ معین
         # صعود/فرود می‌کند و هر گذر ارتفاعی به همان اندازه مسافت افقی می‌خواهد.
@@ -986,11 +1030,14 @@ class WindRouter:
         smooth_coords, smooth_levels = path_coords, node_altitudes
         path_coords, node_altitudes = _ramp(path_coords, node_altitudes)
         for _attempt in range(_RELAX_ATTEMPTS):
-            budget = RELAX_MAX_DEVIATION_KM / (2.0**_attempt)
+            budget = relax_budget_km / (2.0**_attempt)
             relaxed_coords, relaxed_levels = relax_path_curvature(
                 smooth_coords,
                 smooth_levels,
                 max_deviation_km=max(budget, 1e-3),
+                spread_samples=max(
+                    RELAX_SPREAD_SAMPLES, relax_spread / (2.0**_attempt)
+                ),
                 ground_elevation_at=None,
                 min_clearance_m=0.0,
             )

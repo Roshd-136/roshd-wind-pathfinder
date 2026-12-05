@@ -404,6 +404,7 @@ def relax_path_curvature(
     step_km: float = RELAX_STEP_KM,
     max_turn_deg_per_km: float = RELAX_MAX_TURN_DEG_PER_KM,
     max_deviation_km: float = RELAX_MAX_DEVIATION_KM,
+    spread_samples: float = RELAX_SPREAD_SAMPLES,
     max_passes: int = RELAX_MAX_PASSES,
     ground_elevation_at: Callable[[float, float], float] | None = None,
     min_clearance_m: float = 0.0,
@@ -425,7 +426,7 @@ def relax_path_curvature(
     The path is resampled at a uniform step and the **turn profile** is then
     processed: each interior sample has a turn step, and any sample above the
     cap has its surplus spread over its neighborhood with a **Gaussian kernel**
-    (sigma = ``RELAX_SPREAD_SAMPLES`` samples) — not just its two immediate
+    (sigma = ``spread_samples`` samples) — not just its two immediate
     neighbors. The total turn is preserved exactly (weights normalized), so the
     route shape and its pinned ends stay; only curvature *concentration* spreads.
 
@@ -447,6 +448,13 @@ def relax_path_curvature(
        clearance threshold somewhere, and an absolute rule would reject all
        smoothing (measured on this corridor). The router's own shortfall is
        surfaced separately — the smoother never hides it.
+
+    The two scale knobs are ``max_deviation_km`` — the hard corridor around the
+    routed line — and ``spread_samples`` — the Gaussian kernel width in 0.25 km
+    samples, i.e. how long an arc the turn is spread over. The router derives
+    both from the routing-lattice step; their defaults keep the old corridor
+    behaviour. A coarse national lattice needs a wider kernel, otherwise a 40°
+    corner is still a kink at country scale.
 
     Each sample's altitude comes from the original path itself (arc-distance
     projection), so the vertical profile is untouched and the two-end contract
@@ -744,7 +752,7 @@ def relax_path_curvature(
     # no pass is ever rejectable (any one-sample displacement is always smaller
     # than the previous deviation). That was exactly the R4 difference: the
     # first big pass broke the cap; now it narrows gradually as constraints allow.
-    sigma = RELAX_SPREAD_SAMPLES
+    sigma = max(1.0, spread_samples)
     min_sigma = 1.0
     for _pass in range(max_passes):
         if max((abs(value) for value in turns[1:-1]), default=0.0) <= cap + 1e-12:
@@ -810,7 +818,7 @@ def relax_path_curvature(
         current = candidate
         # After each accepted pass, start again from the wide kernel: as soon as
         # the constraints allow, fast spreading returns.
-        sigma = RELAX_SPREAD_SAMPLES
+        sigma = max(1.0, spread_samples)
 
     if current is None:
         # The input path is already smooth or the constraints allowed no change:
