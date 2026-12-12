@@ -40,6 +40,23 @@ _ADHOC_CACHE_MAX = 24
 _pathfinding_initialized = False
 _BAND_EPS = 1e-6
 
+# پیکربندی هزینهٔ پیش‌فرض درخواست‌ها (سرعت هوایی ۲۰ م/ث). گراف هنگام راه‌اندازی
+# با **همین** پیکربندی ساخته می‌شود؛ وگرنه کلید وزن‌دهیِ گراف با درخواست نمی‌خواند
+# و هر مسیریابی کل یال‌های همهٔ لایه‌ها را بازمحاسبه می‌کند — همان کاری که مسیر
+# ۲بعدی را روی گراف ملی بی‌دلیل کند می‌کرد.
+_DEFAULT_COST_PARAMS = {
+    "airspeed_mps": 20.0,
+    "induced_drag_coeff": 0.3,
+    "headwind_penalty_coeff": 0.25,
+}
+
+
+def _default_cost_config():
+    """پیکربندی هزینهٔ پیش‌فرض درخواست‌ها (هم‌خوان با ساخت گراف)."""
+    from pathfinding.cost import CostModelConfig
+
+    return CostModelConfig(**_DEFAULT_COST_PARAMS)
+
 
 # ---- Request/Response Models (mirroring api/openapi.yaml schemas) ----
 
@@ -217,7 +234,7 @@ def _init_pathfinding() -> None:
     # می‌سازند: باند یا مسیر از کنارِ کوه پیدا می‌کند یا صادقانه می‌گوید نمی‌شود.
     _multi_graph = build_multi_layer_graph(
         fields=fields,
-        config=None,
+        config=_default_cost_config(),
         criterion="balanced",  # will be overridden per request
         max_edge_distance_km=20.0,
         min_clearance_m=MIN_TERRAIN_CLEARANCE_M,
@@ -405,7 +422,6 @@ def _get_router(criterion: str, algorithm: str, multi_graph=None, aircraft_confi
     تک‌لایهٔ خودش و همان پیکان‌های درخواست صدا می‌زند — تا «مسیر گراف» و
     «مسیر قفل» با یک‌دست مدل هزینه ساخته شوند.
     """
-    from pathfinding.cost import CostModelConfig
     from pathfinding.routing import WindRouter
 
     global _multi_graph
@@ -421,11 +437,7 @@ def _get_router(criterion: str, algorithm: str, multi_graph=None, aircraft_confi
 
     # پیکان‌های خط‌مشی — مگر درخواست پیکان خودش را داده باشد (کشتی/پهپاد).
     if aircraft_config is None:
-        aircraft_config = CostModelConfig(
-            airspeed_mps=20.0,
-            induced_drag_coeff=0.3,
-            headwind_penalty_coeff=0.25,
-        )
+        aircraft_config = _default_cost_config()
 
     # Wind riding is planned outside ``WindRouter``; the router is still built
     # (with graph A* semantics, which is the fallback when no wind-riding plan
@@ -498,11 +510,7 @@ def compute_route_sync(request: RouteRequest) -> RouteResult:
             headwind_penalty_coeff=v.get("headwind_penalty_coeff", 0.25),
         )
     else:
-        aircraft_config = CostModelConfig(
-            airspeed_mps=20.0,
-            induced_drag_coeff=0.3,
-            headwind_penalty_coeff=0.25,
-        )
+        aircraft_config = _default_cost_config()
 
     # Build list of all waypoints: origin -> checkpoints -> destination
     waypoints = [request.origin] + (request.checkpoints or []) + [request.destination]

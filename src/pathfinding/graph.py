@@ -45,6 +45,9 @@ __all__ = [
     "compute_vertical_cost",
 ]
 
+# سقف کش بازمحاسبهٔ لایه‌ها (به ازای هر مجموعهٔ گراف).
+_REWEIGHT_CACHE_MAX = 8
+
 
 @dataclass
 class GraphNode:
@@ -720,6 +723,16 @@ class MultiLayerWindGraph:
         # سطح‌هایی که درخواست شده‌اند ولی هیچ گره قانونی ندارند (زیر زمین یا داخل
         # آستانهٔ ایمنی). خالی‌بودنشان یک واقعیت داده است، نه خطا.
         self.missing_levels: list[float] = []
+        # **کش بازمحاسبه.** بازمحاسبهٔ وزن همهٔ لایه‌ها روی گراف ملی میلیون‌ها
+        # عملیات است (۴۰ هزار یال). پیش‌تر هر درخواست یک ``WindRouter`` تازه
+        # می‌ساخت و چون گراف با تنظیمات پیش‌فرض ساخته می‌شد ولی درخواست با
+        # سرعت هوایی دیگری وزن می‌خواست، **هر بار** کل گراف بازمحاسبه می‌شد؛
+        # مسیر ۲بعدی روی سرور یک‌نفره دقیقه‌ها طول می‌کشید. نتیجهٔ هر کلید
+        # وزن‌دهی تغییرناپذیر است، پس نگه‌داشتنش هیچ رفتار متفاوتی نمی‌سازد.
+        # سقف کوچک است تا درخواست‌های با پیکربندی‌های دل‌بخواه حافظه را ندُزند.
+        self._reweight_cache: dict[
+            tuple[str, CostModelConfig, float], MultiLayerWindGraph
+        ] = {}
 
     @property
     def weighting_key(self) -> tuple[str, CostModelConfig, float]:
@@ -741,6 +754,11 @@ class MultiLayerWindGraph:
         target_config = self.config if config is None else config
         target_time_weight = self.time_weight if time_weight is None else time_weight
 
+        key = (target_criterion, target_config, target_time_weight)
+        cached = self._reweight_cache.get(key)
+        if cached is not None:
+            return cached
+
         reweighted = MultiLayerWindGraph(
             criterion=target_criterion,
             config=target_config,
@@ -755,6 +773,9 @@ class MultiLayerWindGraph:
                     time_weight=target_time_weight,
                 )
             )
+        if len(self._reweight_cache) >= _REWEIGHT_CACHE_MAX:
+            self._reweight_cache.pop(next(iter(self._reweight_cache)))
+        self._reweight_cache[key] = reweighted
         return reweighted
 
     @property
