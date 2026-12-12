@@ -7,7 +7,14 @@
  * مسیرهای auth) یک‌بار با `/auth/refresh` تمدید و درخواست تکرار می‌شود.
  */
 
-const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'
+/**
+ * پیش‌فرض همان‌مبدأ است (`/v1/...`): در توسعه vite پروکسی می‌کند و در
+ * استقرار nginx مسیر `/v1/` را به backend می‌فرستد. مقدار قبلی
+ * `http://localhost:8000` در مرورگر کاربر به «خود کاربر» اشاره می‌کرد و
+ * محاسبهٔ مسیر با خطای شبکه می‌شکست. `VITE_API_BASE_URL` برای استقرارهایی
+ * که API روی دامنهٔ دیگری است باقی مانده است.
+ */
+const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? ''
 const REFRESH_KEY = 'windpath-refresh-token'
 
 export class ApiError extends Error {
